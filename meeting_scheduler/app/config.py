@@ -89,7 +89,6 @@ def parse_availability(spec: str) -> dict[int, list[tuple[time, time]]]:
 class Settings:
     # General
     owner_name: str = "Me"
-    owner_headline: str = ""
     owner_photo: str = ""  # an https:// URL, or a path to an image file on the server
     owner_email: str = ""
     public_base_url: str = "http://localhost:8000"
@@ -154,7 +153,6 @@ class Settings:
         busy = [c.strip() for c in _env("BUSY_CALENDARS").split(",") if c.strip()]
         s = cls(
             owner_name=_env("OWNER_NAME", "Me"),
-            owner_headline=_env("OWNER_HEADLINE"),
             owner_photo=_env("OWNER_PHOTO"),
             owner_email=_env("OWNER_EMAIL"),
             public_base_url=_env("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/"),

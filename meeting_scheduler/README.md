@@ -51,11 +51,10 @@ pip install -r requirements-dev.txt && pytest
 
 ```ini
 OWNER_NAME=Ido
-OWNER_HEADLINE=Founder · Product & AI
 OWNER_PHOTO=/data/me.jpg          # or an https:// link to an image
 ```
 
-Without a photo, the page shows your initial in a circle. A square photo of at least 300×300 looks best.
+Use a JPG or PNG (iPhone HEIC photos don't display in every browser). Without a photo, the page shows your initial in a circle. A square photo of at least 300×300 looks best.
 
 ## Face to face or Zoom
 

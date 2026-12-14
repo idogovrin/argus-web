@@ -73,7 +73,7 @@ def create_app(
     photo_url = "/owner-photo" if photo_file else (photo if photo.startswith("https://") else "")
 
     templates.env.globals.update(
-        owner_name=settings.owner_name, owner_headline=settings.owner_headline,
+        owner_name=settings.owner_name,
         owner_photo_url=photo_url, status_labels=STATUS_LABELS, type_label=type_label,
     )
     security = HTTPBasic(auto_error=False)
