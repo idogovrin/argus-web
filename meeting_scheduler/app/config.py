@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]  # matches date.weekday()
+MEETING_TYPE_LABELS = {"in_person": "In person", "zoom": "Zoom"}
 
 
 def _load_dotenv(path: Path) -> None:
@@ -88,6 +89,8 @@ def parse_availability(spec: str) -> dict[int, list[tuple[time, time]]]:
 class Settings:
     # General
     owner_name: str = "Me"
+    owner_headline: str = ""
+    owner_photo: str = ""  # an https:// URL, or a path to an image file on the server
     owner_email: str = ""
     public_base_url: str = "http://localhost:8000"
     secret_key: str = "change-me"
@@ -103,8 +106,11 @@ class Settings:
     min_notice_hours: int = 12
     booking_window_days: int = 21
     hold_hours: int = 48
-    meeting_title: str = "פגישה"
-    meeting_location: str = ""
+    meeting_title: str = "Meeting"
+    meeting_types: list[str] = field(default_factory=lambda: ["in_person", "zoom"])
+    in_person_location: str = ""
+    zoom_link: str = ""
+    clock_24h: bool = True
 
     # Calendar
     calendar_backend: str = "mock"  # "icloud" or "mock"
@@ -148,6 +154,8 @@ class Settings:
         busy = [c.strip() for c in _env("BUSY_CALENDARS").split(",") if c.strip()]
         s = cls(
             owner_name=_env("OWNER_NAME", "Me"),
+            owner_headline=_env("OWNER_HEADLINE"),
+            owner_photo=_env("OWNER_PHOTO"),
             owner_email=_env("OWNER_EMAIL"),
             public_base_url=_env("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/"),
             secret_key=_env("SECRET_KEY", "change-me"),
@@ -163,8 +171,12 @@ class Settings:
             min_notice_hours=_env_int("MIN_NOTICE_HOURS", 12),
             booking_window_days=_env_int("BOOKING_WINDOW_DAYS", 21),
             hold_hours=_env_int("HOLD_HOURS", 48),
-            meeting_title=_env("MEETING_TITLE", "פגישה"),
-            meeting_location=_env("MEETING_LOCATION"),
+            meeting_title=_env("MEETING_TITLE", "Meeting"),
+            meeting_types=[t.strip().lower() for t in _env("MEETING_TYPES", "in_person,zoom").split(",")
+                           if t.strip()],
+            in_person_location=_env("IN_PERSON_LOCATION"),
+            zoom_link=_env("ZOOM_LINK"),
+            clock_24h=_env("CLOCK", "24") != "12",
             calendar_backend=_env("CALENDAR_BACKEND", "mock").lower(),
             icloud_username=_env("ICLOUD_USERNAME"),
             icloud_app_password=_env("ICLOUD_APP_PASSWORD"),
@@ -187,6 +199,9 @@ class Settings:
         s.validate()
         return s
 
+    def location_for(self, meeting_type: str) -> str:
+        return self.zoom_link if meeting_type == "zoom" else self.in_person_location
+
     def validate(self) -> None:
         ZoneInfo(self.timezone)  # raises if invalid
         if self.calendar_backend not in {"icloud", "mock"}:
@@ -195,5 +210,8 @@ class Settings:
             self.icloud_username and self.icloud_app_password
         ):
             raise ValueError("ICLOUD_USERNAME and ICLOUD_APP_PASSWORD are required for icloud")
+        unknown = set(self.meeting_types) - set(MEETING_TYPE_LABELS)
+        if unknown or not self.meeting_types:
+            raise ValueError(f"MEETING_TYPES must be a list of: {', '.join(MEETING_TYPE_LABELS)}")
         if self.slot_step_minutes <= 0 or any(d <= 0 for d in self.durations):
             raise ValueError("Durations and SLOT_STEP_MINUTES must be positive")

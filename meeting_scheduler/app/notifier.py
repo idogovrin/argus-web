@@ -97,7 +97,7 @@ class Notifier:
             "text": f"{alert.title}\n\n{alert.text}",
             "reply_markup": {
                 "inline_keyboard": [[
-                    {"text": "✅ אישור / ❌ דחייה", "url": alert.review_url},
+                    {"text": "Review: approve / decline", "url": alert.review_url},
                 ]]
             },
             "disable_web_page_preview": True,
@@ -126,11 +126,11 @@ class Notifier:
             "tags": ["calendar"],
             "click": alert.review_url,
             "actions": [
-                {"action": "http", "label": "✅ אשר", "url": alert.approve_url,
+                {"action": "http", "label": "✅ Approve", "url": alert.approve_url,
                  "method": "POST", "clear": True},
-                {"action": "http", "label": "❌ דחה", "url": alert.decline_url,
+                {"action": "http", "label": "❌ Decline", "url": alert.decline_url,
                  "method": "POST", "clear": True},
-                {"action": "view", "label": "פרטים", "url": alert.review_url},
+                {"action": "view", "label": "Details", "url": alert.review_url},
             ],
         }
         headers = {"Authorization": f"Bearer {s.ntfy_token}"} if s.ntfy_token else {}
@@ -148,7 +148,7 @@ class Notifier:
             self.send_email(Email(
                 to=self.s.owner_email,
                 subject=alert.title,
-                text=f"{alert.text}\n\nלאישור או דחייה:\n{alert.review_url}\n",
+                text=f"{alert.text}\n\nApprove or decline:\n{alert.review_url}\n",
                 html=email_html,
             ))
         self.send_telegram(alert)

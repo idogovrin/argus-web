@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="card center">
-  <div class="big-icon">⏳</div>
-  <h1>הבקשה נשלחה!</h1>
-  <p><strong>{{ when }}</strong> · {{ req.duration }} דקות</p>
-  <p class="muted">{{ owner_name }} קיבל/ה התראה ותאשר/י את הפגישה בהקדם.
-    ברגע שהפגישה תאושר תגיע הזמנה ליומן לכתובת <span dir="ltr">{{ req.email }}</span>.</p>
-  <a class="btn" href="/">חזרה</a>
+  {% include "_avatar.html" %}
+  <h1>Request sent!</h1>
+  <p><strong>{{ when }}</strong><br>{{ req.duration }} min · {{ 'Face to face' if req.meeting_type == 'in_person' else type_label(req.meeting_type) }}</p>
+  <p class="muted">{{ owner_name }} has been notified and will confirm soon.
+    Once it's approved, a calendar invitation will be sent to {{ req.email }}.</p>
+  <a class="btn" href="/">Back</a>
 </section>
 {% endblock %}

@@ -29,6 +29,8 @@ def settings(tmp_path):
         durations=[30, 60],
         min_notice_hours=1,
         booking_window_days=7,
+        in_person_location="Rothschild Blvd 1, Tel Aviv",
+        zoom_link="https://zoom.us/j/123",
     )
 
 
@@ -47,7 +49,7 @@ def first_slot(client, duration=30):
 
 def book(client, start, duration=30, email="guest@example.com", **extra):
     data = {"start": start, "duration": duration, "name": "Dana", "email": email,
-            "topic": "Project", "tz": "Europe/London", **extra}
+            "topic": "Project", "tz": "Europe/London", "meeting_type": "zoom", **extra}
     return client.post("/book", data=data)
 
 
@@ -115,7 +117,7 @@ def test_full_approve_flow(ctx):
     start = first_slot(client)
 
     r = book(client, start)
-    assert r.status_code == 200 and "הבקשה נשלחה" in r.text
+    assert r.status_code == 200 and "Request sent" in r.text
 
     # owner alerted on all channels, guest got "received"
     kinds = [m[0] for m in notifier.sent if isinstance(m, tuple)]
@@ -133,19 +135,23 @@ def test_full_approve_flow(ctx):
     token = alert.review_url.rsplit("/", 1)[1]
     # GET (e.g. an e-mail link scanner) must never approve
     page = client.get(f"/r/{token}")
-    assert page.status_code == 200 and "ממתינה לאישור" in page.text
+    assert page.status_code == 200 and "Pending approval" in page.text
     assert app.state.db.get_request(1).status == "pending"
 
     r = client.post(f"/r/{token}/approve", headers=HTML)
-    assert r.status_code == 200 and "הפגישה אושרה" in r.text
+    assert r.status_code == 200 and "Meeting approved" in r.text
     assert app.state.db.get_request(1).status == "approved"
     assert len(cal.busy(*_wide())) == 1  # event created in the owner's calendar
 
     confirmation = emails(notifier)[-1]
-    assert confirmation.to == "guest@example.com" and "אושרה" in confirmation.subject
+    assert confirmation.to == "guest@example.com" and "confirmed" in confirmation.subject
     invite = confirmation.ics.replace("\r\n ", "")  # unfold 75-char lines
     assert "METHOD:REQUEST" in invite and "mailto:guest@example.com" in invite
     assert "Europe/London" in confirmation.text
+    assert "Zoom: https://zoom.us/j/123" in confirmation.text
+    assert "LOCATION:https://zoom.us/j/123" in invite
+    owner_ics = app.state.db.mock_events(*_wide())[0]["ics"].replace("\r\n ", "")
+    assert "How: Zoom" in owner_ics and "LOCATION:https://zoom.us/j/123" in owner_ics
 
     # second decision is refused
     assert client.post(f"/r/{token}/decline").status_code == 409
@@ -158,11 +164,11 @@ def test_decline_releases_slot_and_tells_guest(ctx):
     start = first_slot(client)
     book(client, start)
     token = make_token("test-secret", 1, app.state.db.get_request(1).uid)
-    r = client.post(f"/r/{token}/decline", data={"reason": "בשבוע הבא"}, headers=HTML)
+    r = client.post(f"/r/{token}/decline", data={"reason": "Next week?"}, headers=HTML)
     assert r.status_code == 200
     assert app.state.db.get_request(1).status == "declined"
     last = emails(notifier)[-1]
-    assert last.to == "guest@example.com" and "בשבוע הבא" in last.text
+    assert last.to == "guest@example.com" and "Next week?" in last.text
     assert start in client.get("/api/slots?duration=30").json()["slots"]
     assert app.state.calendar.busy(*_wide()) == []
 
@@ -184,7 +190,7 @@ def test_conflict_blocks_one_tap_but_force_works(ctx):
     # owner adds something to their calendar meanwhile
     app.state.db.mock_add_event("other", req.start, req.end, "dentist")
     token = make_token("test-secret", 1, req.uid)
-    assert "אירוע ביומן" in client.get(f"/r/{token}").text
+    assert "already have an event" in client.get(f"/r/{token}").text
     assert client.post(f"/r/{token}/approve").status_code == 409
     assert client.post(f"/r/{token}/approve?force=1").status_code == 200
 
@@ -236,7 +242,7 @@ def test_stale_pending_requests_expire(ctx, settings):
     db._conn.commit()
     assert start in client.get("/api/slots?duration=30").json()["slots"]
     assert db.get_request(1).status == "expired"
-    assert "לא אושרה בזמן" in emails(notifier)[-1].subject
+    assert "expired" in emails(notifier)[-1].subject
 
 
 def _wide():
@@ -290,3 +296,33 @@ def test_icloud_adapter_filters_calendars_and_saves_to_booking_calendar(settings
     cal.create_event("uid", busy[0][0], busy[0][1], "BEGIN:VCALENDAR...")
     assert work.saved and not home.saved
     assert cal.calendar_names() == ["Home", "Work"]
+
+
+def test_meeting_types(ctx):
+    client, app, notifier = ctx
+    page = client.get("/").text
+    assert "Face to face" in page and "Rothschild Blvd 1, Tel Aviv" in page and "Zoom" in page
+    slots = client.get("/api/slots?duration=30").json()["slots"]
+    assert book(client, slots[0], meeting_type="phone").status_code == 400
+    assert book(client, slots[0], meeting_type="in_person").status_code == 200
+    req = app.state.db.get_request(1)
+    assert req.meeting_type == "in_person"
+    token = make_token("test-secret", 1, req.uid)
+    client.post(f"/r/{token}/approve")
+    assert "Where: In person: Rothschild Blvd 1, Tel Aviv" in emails(notifier)[-1].text
+
+
+def test_owner_photo(tmp_path, settings):
+    img = tmp_path / "me.jpg"
+    img.write_bytes(b"\xff\xd8\xff fake jpeg")
+    settings.owner_photo = str(img)
+    client = TestClient(create_app(settings, notifier=RecordingNotifier(s=settings)))
+    assert '<img class="avatar" src="/owner-photo"' in client.get("/").text
+    assert client.get("/owner-photo").content == img.read_bytes()
+
+
+def test_no_photo_shows_initial(ctx):
+    client, _, _ = ctx
+    page = client.get("/").text
+    assert 'class="avatar" aria-hidden="true">I<' in page
+    assert client.get("/owner-photo").status_code == 404

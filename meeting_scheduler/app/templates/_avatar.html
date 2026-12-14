@@ -1,0 +1,2 @@
+{% if owner_photo_url %}<img class="avatar" src="{{ owner_photo_url }}" alt="{{ owner_name }}">
+{% else %}<div class="avatar" aria-hidden="true">{{ owner_name[:1] }}</div>{% endif %}

@@ -1,32 +1,33 @@
 {% extends "base.html" %}
-{% block title %}בקשה לפגישה: {{ req.name }}{% endblock %}
+{% block title %}Meeting request: {{ req.name }}{% endblock %}
 {% block content %}
 <section class="card">
-  <span class="badge badge-{{ req.status }}">{{ status_he[req.status] }}</span>
-  <h1>בקשה לפגישה מ{{ req.name }}</h1>
+  <span class="badge badge-{{ req.status }}">{{ status_labels[req.status] }}</span>
+  <h1>Meeting request from {{ req.name }}</h1>
   <dl class="details">
-    <dt>מתי</dt><dd>{{ when }} ({{ req.duration }} דק׳)</dd>
-    <dt>אימייל</dt><dd dir="ltr">{{ req.email }}</dd>
-    {% if req.phone %}<dt>טלפון</dt><dd dir="ltr">{{ req.phone }}</dd>{% endif %}
-    {% if req.topic %}<dt>נושא</dt><dd class="pre">{{ req.topic }}</dd>{% endif %}
-    {% if req.note %}<dt>הערה</dt><dd>{{ req.note }}</dd>{% endif %}
+    <dt>When</dt><dd>{{ when }} ({{ req.duration }} min)</dd>
+    <dt>How</dt><dd>{{ 'Face to face' if req.meeting_type == 'in_person' else type_label(req.meeting_type) }}</dd>
+    <dt>Email</dt><dd>{{ req.email }}</dd>
+    {% if req.phone %}<dt>Phone</dt><dd>{{ req.phone }}</dd>{% endif %}
+    {% if req.topic %}<dt>Topic</dt><dd class="pre">{{ req.topic }}</dd>{% endif %}
+    {% if req.note %}<dt>Note</dt><dd>{{ req.note }}</dd>{% endif %}
   </dl>
 
   {% if req.status == 'pending' %}
     {% if conflict %}
-    <p class="warn">⚠️ יש כבר אירוע ביומן שלך בזמן הזה. אפשר לאשר בכל זאת.</p>
+    <p class="warn">⚠️ You already have an event in your calendar at this time. You can still approve it.</p>
     {% endif %}
     <div class="actions">
       <form method="post" action="/r/{{ token }}/approve{% if conflict %}?force=1{% endif %}">
-        <button class="btn primary big" type="submit">✅ אישור וקביעה ביומן</button>
+        <button class="btn primary big" type="submit">✅ Approve and add to calendar</button>
       </form>
       <details class="decline">
-        <summary class="btn danger big">❌ דחייה</summary>
+        <summary class="btn danger big">❌ Decline</summary>
         <form method="post" action="/r/{{ token }}/decline">
-          <label>הודעה לאורח/ת (לא חובה)
-            <textarea name="reason" rows="2" maxlength="500" placeholder="למשל: אשמח אם תבחר/י מועד בשבוע הבא"></textarea>
+          <label>Message to the guest (optional)
+            <textarea name="reason" rows="2" maxlength="500" placeholder="e.g. Could we do next week instead?"></textarea>
           </label>
-          <button class="btn danger" type="submit">שליחת דחייה</button>
+          <button class="btn danger" type="submit">Send decline</button>
         </form>
       </details>
     </div>

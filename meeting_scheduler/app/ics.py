@@ -5,6 +5,7 @@ from datetime import timezone
 
 from icalendar import Calendar, Event, vCalAddress, vText
 
+from .config import MEETING_TYPE_LABELS
 from .db import MeetingRequest, utcnow
 
 PRODID = "-//Meeting Scheduler//EN"
@@ -26,11 +27,12 @@ def _base_event(req: MeetingRequest, summary: str, description: str, location: s
 
 def owner_event_ics(req: MeetingRequest, summary: str, location: str) -> str:
     """Event saved into the owner's Apple Calendar (no attendees, so iCloud sends nothing)."""
-    lines = [f"עם: {req.name} <{req.email}>"]
+    lines = [f"With: {req.name} <{req.email}>",
+             f"How: {MEETING_TYPE_LABELS.get(req.meeting_type, req.meeting_type)}"]
     if req.phone:
-        lines.append(f"טלפון: {req.phone}")
+        lines.append(f"Phone: {req.phone}")
     if req.topic:
-        lines.append(f"נושא: {req.topic}")
+        lines.append(f"Topic: {req.topic}")
     cal = Calendar()
     cal.add("prodid", PRODID)
     cal.add("version", "2.0")
@@ -53,7 +55,7 @@ def guest_invite_ics(
     cal.add("prodid", PRODID)
     cal.add("version", "2.0")
     cal.add("method", method)
-    description = req.topic or ""
+    description = "\n".join(x for x in (location, req.topic) if x)
     ev = _base_event(req, summary, description, location)
     if organizer_email:
         org = vCalAddress(f"mailto:{organizer_email}")

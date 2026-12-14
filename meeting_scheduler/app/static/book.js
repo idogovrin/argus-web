@@ -1,35 +1,52 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const fmtDow = new Intl.DateTimeFormat("he-IL", { weekday: "short", timeZone: tz });
-  const fmtDay = new Intl.DateTimeFormat("he-IL", { day: "numeric", timeZone: tz });
-  const fmtMon = new Intl.DateTimeFormat("he-IL", { month: "short", timeZone: tz });
-  const fmtTime = new Intl.DateTimeFormat("he-IL", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: tz });
-  const fmtFull = new Intl.DateTimeFormat("he-IL", { weekday: "long", day: "numeric", month: "long", timeZone: tz });
+  const hour12 = $("#picker").dataset.clock24 !== "true";
+  const L = "en-US";
+  const fmtDow = new Intl.DateTimeFormat(L, { weekday: "short", timeZone: tz });
+  const fmtDay = new Intl.DateTimeFormat(L, { day: "numeric", timeZone: tz });
+  const fmtMon = new Intl.DateTimeFormat(L, { month: "short", timeZone: tz });
+  const fmtTime = new Intl.DateTimeFormat(L, { hour: "2-digit", minute: "2-digit", hour12, timeZone: tz });
+  const fmtFull = new Intl.DateTimeFormat(L, { weekday: "long", month: "long", day: "numeric", timeZone: tz });
   const dayKey = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: tz });
 
   let duration = Number($("#durations .chip.active")?.dataset.duration || 30);
+  let typeLabel = $("#types .type.active")?.dataset.label || "";
   let byDay = new Map();
   let selectedDay = null;
+  let chosen = null;
 
   $("#tzInput").value = tz;
-  $("#tzNote").textContent = `השעות מוצגות לפי אזור הזמן שלך (${tz}).`;
+  $("#tzNote").textContent = `Times are shown in your time zone (${tz}).`;
 
-  document.querySelectorAll("#durations .chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.querySelectorAll("#durations .chip").forEach((c) => {
-        c.classList.toggle("active", c === chip);
-        c.setAttribute("aria-checked", c === chip ? "true" : "false");
-      });
-      duration = Number(chip.dataset.duration);
-      load();
+  function radio(group, btn) {
+    group.forEach((c) => {
+      c.classList.toggle("active", c === btn);
+      c.setAttribute("aria-checked", c === btn ? "true" : "false");
     });
-  });
+  }
+
+  const typeBtns = document.querySelectorAll("#types .type");
+  typeBtns.forEach((btn) => btn.addEventListener("click", () => {
+    radio(typeBtns, btn);
+    $("#typeInput").value = btn.dataset.type;
+    typeLabel = btn.querySelector("strong").textContent;
+    if (chosen) showSelected();
+  }));
+  if (typeBtns.length) typeLabel = $("#types .type.active strong").textContent;
+
+  const durBtns = document.querySelectorAll("#durations .chip");
+  durBtns.forEach((chip) => chip.addEventListener("click", () => {
+    radio(durBtns, chip);
+    duration = Number(chip.dataset.duration);
+    load();
+  }));
 
   async function load() {
-    $("#days").innerHTML = '<p class="muted">טוען מועדים פנויים…</p>';
+    $("#days").innerHTML = '<p class="muted">Loading available times…</p>';
     $("#slots").innerHTML = "";
     $("#formCard").classList.add("hidden");
+    chosen = null;
     try {
       const res = await fetch(`/api/slots?duration=${duration}`);
       if (!res.ok) throw new Error(res.status);
@@ -43,7 +60,7 @@
       }
       renderDays();
     } catch (e) {
-      $("#days").innerHTML = '<p class="muted">לא הצלחנו לטעון את היומן כרגע. נסו לרענן בעוד כמה דקות.</p>';
+      $("#days").innerHTML = '<p class="muted">We couldn\'t load the calendar right now. Please refresh in a few minutes.</p>';
     }
   }
 
@@ -51,7 +68,7 @@
     const box = $("#days");
     box.innerHTML = "";
     if (!byDay.size) {
-      box.innerHTML = '<p class="muted">אין כרגע מועדים פנויים. נסו משך פגישה אחר או חזרו בהמשך.</p>';
+      box.innerHTML = '<p class="muted">No times are available right now. Try another meeting length or check back later.</p>';
       $("#slots").innerHTML = "";
       return;
     }
@@ -84,12 +101,20 @@
     }
   }
 
+  function showSelected() {
+    const { d } = chosen;
+    const end = new Date(d.getTime() + duration * 60000);
+    const how = typeLabel ? ` · ${typeLabel}` : "";
+    $("#selectedText").textContent =
+      `${fmtFull.format(d)} · ${fmtTime.format(d)}–${fmtTime.format(end)} (${duration} min)${how}`;
+  }
+
   function choose(btn, iso, d) {
     document.querySelectorAll(".slot").forEach((s) => s.classList.toggle("active", s === btn));
+    chosen = { iso, d };
     $("#startInput").value = iso;
     $("#durationInput").value = duration;
-    const end = new Date(d.getTime() + duration * 60000);
-    $("#selectedText").textContent = `${fmtFull.format(d)} · ${fmtTime.format(d)}–${fmtTime.format(end)} (${duration} דק׳)`;
+    showSelected();
     $("#formCard").classList.remove("hidden");
     $("#formCard").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -97,7 +122,12 @@
   $("#bookForm").addEventListener("submit", () => {
     const btn = $("#submitBtn");
     btn.disabled = true;
-    btn.textContent = "שולח…";
+    btn.textContent = "Sending…";
+  });
+  window.addEventListener("pageshow", () => {
+    const btn = $("#submitBtn");
+    btn.disabled = false;
+    btn.textContent = "Request meeting";
   });
 
   load();

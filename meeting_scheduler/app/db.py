@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS requests (
     phone         TEXT NOT NULL DEFAULT '',
     topic         TEXT NOT NULL DEFAULT '',
     guest_tz      TEXT NOT NULL,
+    meeting_type  TEXT NOT NULL DEFAULT '',
     status        TEXT NOT NULL DEFAULT 'pending',
     decided_at    TEXT,
     note          TEXT NOT NULL DEFAULT ''
@@ -63,6 +64,7 @@ class MeetingRequest:
     phone: str
     topic: str
     guest_tz: str
+    meeting_type: str
     status: str
     decided_at: datetime | None
     note: str
@@ -81,6 +83,7 @@ class MeetingRequest:
             phone=row["phone"],
             topic=row["topic"],
             guest_tz=row["guest_tz"],
+            meeting_type=row["meeting_type"],
             status=row["status"],
             decided_at=from_iso(row["decided_at"]) if row["decided_at"] else None,
             note=row["note"],
@@ -94,6 +97,9 @@ class Database:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(requests)")}
+        if "meeting_type" not in cols:  # databases created before meeting types existed
+            self._conn.execute("ALTER TABLE requests ADD COLUMN meeting_type TEXT NOT NULL DEFAULT ''")
         self._conn.commit()
         # One lock guards writes *and* the check-then-insert done when booking.
         self.lock = threading.RLock()
@@ -104,8 +110,8 @@ class Database:
             cur = self._conn.execute(
                 """INSERT INTO requests
                    (uid, created_at, start_utc, end_utc, duration, name, email,
-                    phone, topic, guest_tz, status)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    phone, topic, guest_tz, meeting_type, status)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     fields["uid"],
                     to_iso(utcnow()),
@@ -117,6 +123,7 @@ class Database:
                     fields.get("phone", ""),
                     fields.get("topic", ""),
                     fields["guest_tz"],
+                    fields.get("meeting_type", ""),
                     PENDING,
                 ),
             )

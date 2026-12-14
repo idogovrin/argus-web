@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 from . import ics
 from .availability import compute_slots, window_bounds
 from .calendar_backend import CalendarBackend, CalendarError, ICloudCalendar, make_backend
-from .config import Settings
+from .config import MEETING_TYPE_LABELS, Settings
 from .db import APPROVED, DECLINED, EXPIRED, PENDING, Database, MeetingRequest, utcnow
 from .notifier import Email, Notifier, OwnerAlert
 from .tokens import make_token, parse_request_id, verify_token
@@ -25,24 +25,28 @@ from .tokens import make_token, parse_request_id, verify_token
 log = logging.getLogger("scheduler")
 HERE = Path(__file__).parent
 
-HE_DAYS = ["שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון"]
-HE_MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי",
-             "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
-STATUS_HE = {PENDING: "ממתינה לאישור", APPROVED: "מאושרת",
-             DECLINED: "נדחתה", EXPIRED: "פג תוקף"}
+STATUS_LABELS = {PENDING: "Pending approval", APPROVED: "Approved",
+                 DECLINED: "Declined", EXPIRED: "Expired"}
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_PENDING_PER_EMAIL = 3
 
 
-def _he_date(local: datetime) -> str:
-    return f"יום {HE_DAYS[local.weekday()]}, {local.day} ב{HE_MONTHS[local.month - 1]} {local.year}"
+def _time(dt: datetime, clock_24h: bool) -> str:
+    if clock_24h:
+        return f"{dt:%H:%M}"
+    return f"{dt:%I:%M %p}".lstrip("0")
 
 
-def fmt_range(req: MeetingRequest, tz: ZoneInfo | str) -> str:
-    """e.g. 'יום שלישי, 15 בדצמבר 2026, 12:00–12:30' (times isolated as LTR for RTL text)."""
+def fmt_range(req: MeetingRequest, tz: ZoneInfo | str, clock_24h: bool = True) -> str:
+    """e.g. 'Tuesday, December 15, 2026, 12:00–12:30'."""
     zone = ZoneInfo(tz) if isinstance(tz, str) else tz
     start, end = req.start.astimezone(zone), req.end.astimezone(zone)
-    return f"{_he_date(start)}, \u2066{start:%H:%M}\u2060–\u2060{end:%H:%M}\u2069"
+    return (f"{start:%A, %B} {start.day}, {start.year}, "
+            f"{_time(start, clock_24h)}–{_time(end, clock_24h)}")
+
+
+def type_label(meeting_type: str) -> str:
+    return MEETING_TYPE_LABELS.get(meeting_type, meeting_type or "Meeting")
 
 
 def create_app(
@@ -60,13 +64,27 @@ def create_app(
     app.state.calendar, app.state.notifier = calendar, notifier
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
-    templates.env.globals.update(owner_name=settings.owner_name, status_he=STATUS_HE)
+
+    photo = settings.owner_photo
+    photo_file = Path(photo) if photo and not photo.startswith(("http://", "https://")) else None
+    if photo_file and not photo_file.is_file():
+        log.warning("OWNER_PHOTO file not found: %s", photo_file)
+        photo_file = None
+    photo_url = "/owner-photo" if photo_file else (photo if photo.startswith("https://") else "")
+
+    templates.env.globals.update(
+        owner_name=settings.owner_name, owner_headline=settings.owner_headline,
+        owner_photo_url=photo_url, status_labels=STATUS_LABELS, type_label=type_label,
+    )
     security = HTTPBasic(auto_error=False)
 
     if settings.secret_key == "change-me":
         log.warning("SECRET_KEY is not set - approval links are NOT secure. Set it in .env!")
 
     # ---------------------------------------------------------------- helpers
+    def when(req: MeetingRequest, tz: ZoneInfo | str | None = None) -> str:
+        return fmt_range(req, tz or settings.tz, settings.clock_24h)
+
     def page(request: Request, name: str, status_code: int = 200, **ctx) -> HTMLResponse:
         return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
@@ -91,10 +109,10 @@ def create_app(
         for req in db.expire_stale(settings.hold_hours):
             notifier.send_email(Email(
                 to=req.email,
-                subject=f"הבקשה לפגישה עם {settings.owner_name} לא אושרה בזמן",
-                text=(f"שלום {req.name},\n\nהבקשה שלך לפגישה ב{fmt_range(req, req.guest_tz)} "
-                      f"לא אושרה בזמן ולכן בוטלה.\nאפשר לבחור מועד חדש כאן: "
-                      f"{settings.public_base_url}/\n"),
+                subject=f"Your meeting request with {settings.owner_name} has expired",
+                text=(f"Hi {req.name},\n\nYour request for a meeting on {when(req, req.guest_tz)} "
+                      f"wasn't confirmed in time, so it was cancelled.\n"
+                      f"You're welcome to pick a new time here: {settings.public_base_url}/\n"),
             ))
 
     def blocked_intervals(start: datetime, end: datetime):
@@ -112,11 +130,25 @@ def create_app(
     def wants_html(request: Request) -> bool:
         return "text/html" in request.headers.get("accept", "")
 
+    def where_line(req: MeetingRequest) -> str:
+        loc = settings.location_for(req.meeting_type)
+        label = type_label(req.meeting_type)
+        return f"{label}: {loc}" if loc else label
+
     # ----------------------------------------------------------------- public
     @app.get("/", response_class=HTMLResponse)
     def booking_page(request: Request):
-        return page(request, "book.html", durations=settings.durations,
-                    owner_tz=settings.timezone, location=settings.meeting_location)
+        types = [{"key": t, "label": type_label(t),
+                  "detail": settings.in_person_location if t == "in_person" else "Video call"}
+                 for t in settings.meeting_types]
+        return page(request, "book.html", durations=settings.durations, meeting_types=types,
+                    clock_24h=settings.clock_24h)
+
+    @app.get("/owner-photo")
+    def owner_photo():
+        if not photo_file:
+            raise HTTPException(404)
+        return FileResponse(photo_file, headers={"Cache-Control": "public, max-age=3600"})
 
     @app.get("/api/slots")
     def api_slots(duration: int = Query(...)):
@@ -138,69 +170,75 @@ def create_app(
         duration: int = Form(...),
         name: str = Form(...),
         email: str = Form(...),
+        meeting_type: str = Form(""),
         phone: str = Form(""),
         topic: str = Form(""),
         tz: str = Form(""),
         website: str = Form(""),  # honeypot: humans never fill this in
     ):
         name, email, phone, topic = name.strip(), email.strip().lower(), phone.strip(), topic.strip()
+        meeting_type = meeting_type.strip() or settings.meeting_types[0]
         if website:
-            return message(request, "תודה!", "הבקשה התקבלה.")
+            return message(request, "Thank you!", "Your request was received.")
         errors = []
         if not name or len(name) > 100:
-            errors.append("נא למלא שם (עד 100 תווים).")
+            errors.append("Please enter your name (up to 100 characters).")
         if not EMAIL_RE.match(email) or len(email) > 200:
-            errors.append("כתובת האימייל לא תקינה.")
+            errors.append("The email address doesn't look right.")
         if len(phone) > 40 or len(topic) > 2000:
-            errors.append("אחד השדות ארוך מדי.")
+            errors.append("One of the fields is too long.")
         if duration not in settings.durations:
-            errors.append("משך הפגישה לא נתמך.")
+            errors.append("That meeting length isn't available.")
+        if meeting_type not in settings.meeting_types:
+            errors.append("Please choose how you'd like to meet.")
         try:
             start_dt = datetime.fromisoformat(start).astimezone(timezone.utc)
         except ValueError:
             start_dt = None
-            errors.append("המועד שנבחר לא תקין.")
+            errors.append("The selected time isn't valid.")
         try:
             guest_tz = str(ZoneInfo(tz)) if tz else settings.timezone
         except (ZoneInfoNotFoundError, ValueError):
             guest_tz = settings.timezone
         if errors:
-            return message(request, "לא ניתן לשלוח את הבקשה", " ".join(errors), "error", 400)
+            return message(request, "We couldn't send your request", " ".join(errors), "error", 400)
 
         pending_same_email = [r for r in db.list_requests([PENDING]) if r.email == email]
         if len(pending_same_email) >= MAX_PENDING_PER_EMAIL:
-            return message(request, "יש כבר בקשות ממתינות",
-                           "יש לך כבר כמה בקשות שממתינות לאישור. נא להמתין לתשובה.", "error", 429)
+            return message(request, "You already have pending requests",
+                           "A few of your requests are still waiting for a reply. "
+                           "Please wait for an answer before sending more.", "error", 429)
 
         with db.lock:  # re-check availability and insert atomically
             try:
                 free = available_slots(duration)
             except CalendarError as exc:
                 log.error("%s", exc)
-                return message(request, "היומן לא זמין כרגע",
-                               "לא הצלחנו לבדוק זמינות. נסו שוב בעוד כמה דקות.", "error", 503)
+                return message(request, "The calendar is unavailable right now",
+                               "We couldn't check availability. Please try again in a few minutes.",
+                               "error", 503)
             if start_dt not in free:
-                return message(request, "המועד כבר לא פנוי",
-                               "מישהו הספיק לפניך, או שהמועד כבר לא זמין. נא לבחור מועד אחר.",
+                return message(request, "That time is no longer available",
+                               "Someone may have just taken it. Please pick another time.",
                                "error", 409)
             req = db.create_request(
                 uid=f"{secrets.token_hex(12)}@meeting-scheduler",
                 start=start_dt, end=start_dt + timedelta(minutes=duration),
                 duration=duration, name=name, email=email, phone=phone,
-                topic=topic, guest_tz=guest_tz,
+                topic=topic, guest_tz=guest_tz, meeting_type=meeting_type,
             )
 
-        owner_when = fmt_range(req, settings.tz)
-        details = [f"מי: {req.name} ({req.email})", f"מתי: {owner_when}",
-                   f"משך: {req.duration} דקות"]
+        owner_when = when(req)
+        details = [f"Who: {req.name} ({req.email})", f"When: {owner_when}",
+                   f"Length: {req.duration} min", f"How: {type_label(req.meeting_type)}"]
         if req.phone:
-            details.append(f"טלפון: {req.phone}")
+            details.append(f"Phone: {req.phone}")
         if req.topic:
-            details.append(f"נושא: {req.topic}")
+            details.append(f"Topic: {req.topic}")
         url = review_url(req)
         notifier.alert_owner(
             OwnerAlert(
-                title=f"בקשה לפגישה חדשה: {req.name}",
+                title=f"New meeting request: {req.name}",
                 text="\n".join(details),
                 review_url=url,
                 approve_url=f"{url}/approve",
@@ -211,12 +249,13 @@ def create_app(
         )
         notifier.send_email(Email(
             to=req.email,
-            subject=f"קיבלנו את בקשתך לפגישה עם {settings.owner_name}",
-            text=(f"שלום {req.name},\n\nהבקשה שלך לפגישה ב{fmt_range(req, req.guest_tz)} "
-                  f"התקבלה ומחכה לאישור של {settings.owner_name}.\n"
-                  f"ברגע שהפגישה תאושר תקבל/י הזמנה ליומן במייל.\n"),
+            subject=f"We received your meeting request with {settings.owner_name}",
+            text=(f"Hi {req.name},\n\nThanks! Your request for a meeting on "
+                  f"{when(req, req.guest_tz)} ({type_label(req.meeting_type)}) has been received "
+                  f"and is waiting for {settings.owner_name} to confirm.\n"
+                  f"Once it's approved you'll get a calendar invitation by email.\n"),
         ))
-        return page(request, "booked.html", req=req, when=fmt_range(req, req.guest_tz))
+        return page(request, "booked.html", req=req, when=when(req, req.guest_tz))
 
     # ------------------------------------------------------- owner decisions
     @app.get("/r/{token}", response_class=HTMLResponse)
@@ -231,7 +270,7 @@ def create_app(
             except CalendarError as exc:
                 log.error("%s", exc)
         return page(request, "review.html", req=req, token=token, conflict=conflict,
-                    when=fmt_range(req, settings.tz))
+                    when=when(req))
 
     def _result(request: Request, ok: bool, title: str, body: str, code: int = 200):
         if wants_html(request):
@@ -242,63 +281,68 @@ def create_app(
     def approve(request: Request, token: str, force: int = Query(0)):
         req = load_by_token(token)
         if req.status != PENDING:
-            return _result(request, False, "הבקשה כבר טופלה",
-                           f"סטטוס נוכחי: {STATUS_HE.get(req.status, req.status)}", 409)
+            return _result(request, False, "Already handled",
+                           f"Current status: {STATUS_LABELS.get(req.status, req.status)}", 409)
         if req.start <= utcnow():
             db.set_status(req.id, EXPIRED)
-            return _result(request, False, "המועד כבר עבר", "לא ניתן לאשר פגישה בעבר.", 409)
+            return _result(request, False, "That time has passed",
+                           "A meeting in the past can't be approved.", 409)
         try:
             if not force and calendar_conflict(req):
-                return _result(request, False, "יש התנגשות ביומן",
-                               "כבר קיים אירוע ביומן בזמן הזה. פתח/י את דף הבקשה כדי לאשר בכל זאת.",
-                               409)
+                return _result(request, False, "Calendar conflict",
+                               "You already have an event at this time. "
+                               "Open the request page to approve it anyway.", 409)
         except CalendarError as exc:
-            return _result(request, False, "היומן לא זמין", str(exc), 503)
+            return _result(request, False, "Calendar unavailable", str(exc), 503)
 
         if not db.set_status(req.id, APPROVED):  # someone else decided meanwhile
-            return _result(request, False, "הבקשה כבר טופלה", "", 409)
+            return _result(request, False, "Already handled", "", 409)
         req = db.get_request(req.id)
-        summary = f"{settings.meeting_title} עם {req.name}"
+        location = settings.location_for(req.meeting_type)
+        summary = f"{settings.meeting_title} with {req.name} ({type_label(req.meeting_type)})"
         try:
             calendar.create_event(req.uid, req.start, req.end,
-                                  ics.owner_event_ics(req, summary, settings.meeting_location))
+                                  ics.owner_event_ics(req, summary, location))
         except CalendarError as exc:
             log.error("%s", exc)
             db.revert_to_pending(req.id)
-            return _result(request, False, "שמירה ביומן נכשלה",
-                           f"הבקשה נשארה ממתינה. פרטים: {exc}", 502)
+            return _result(request, False, "Saving to your calendar failed",
+                           f"The request is still pending. Details: {exc}", 502)
 
-        guest_summary = f"{settings.meeting_title} עם {settings.owner_name}"
-        loc = f"\nמיקום / קישור: {settings.meeting_location}" if settings.meeting_location else ""
+        guest_summary = (f"{settings.meeting_title} with {settings.owner_name} "
+                         f"({type_label(req.meeting_type)})")
         notifier.send_email(Email(
             to=req.email,
-            subject=f"✅ הפגישה עם {settings.owner_name} אושרה",
-            text=(f"שלום {req.name},\n\nהפגישה אושרה!\n"
-                  f"מתי: {fmt_range(req, req.guest_tz)} ({req.guest_tz}){loc}\n\n"
-                  f"מצורפת הזמנה ליומן (invite.ics) - פתח/י אותה כדי להוסיף את הפגישה ליומן שלך.\n"),
-            ics=ics.guest_invite_ics(req, guest_summary, settings.meeting_location,
+            subject=f"✅ Your meeting with {settings.owner_name} is confirmed",
+            text=(f"Hi {req.name},\n\nYour meeting is confirmed!\n\n"
+                  f"When: {when(req, req.guest_tz)} ({req.guest_tz})\n"
+                  f"Where: {where_line(req)}\n\n"
+                  f"A calendar invitation (invite.ics) is attached. Open it to add the meeting "
+                  f"to your calendar.\n"),
+            ics=ics.guest_invite_ics(req, guest_summary, location,
                                      settings.owner_name,
                                      settings.owner_email or settings.smtp_from),
         ))
-        return _result(request, True, "הפגישה אושרה",
-                       f"{req.name} · {fmt_range(req, settings.tz)}. "
-                       f"האירוע נוסף ליומן שלך והזמנה נשלחה ל-{req.email}.")
+        return _result(request, True, "Meeting approved",
+                       f"{req.name} · {when(req)} · {type_label(req.meeting_type)}. "
+                       f"It's in your calendar and an invitation was sent to {req.email}.")
 
     @app.post("/r/{token}/decline")
     def decline(request: Request, token: str, reason: str = Form("")):
         req = load_by_token(token)
         reason = reason.strip()[:500]
         if not db.set_status(req.id, DECLINED, note=reason):
-            return _result(request, False, "הבקשה כבר טופלה",
-                           f"סטטוס נוכחי: {STATUS_HE.get(req.status, req.status)}", 409)
-        extra = f"\nהודעה מ{settings.owner_name}: {reason}\n" if reason else ""
+            return _result(request, False, "Already handled",
+                           f"Current status: {STATUS_LABELS.get(req.status, req.status)}", 409)
+        extra = f"\nA note from {settings.owner_name}: {reason}\n" if reason else ""
         notifier.send_email(Email(
             to=req.email,
-            subject=f"לגבי בקשתך לפגישה עם {settings.owner_name}",
-            text=(f"שלום {req.name},\n\nלצערנו המועד שביקשת ({fmt_range(req, req.guest_tz)}) "
-                  f"לא מתאים.{extra}\nאפשר לבחור מועד אחר כאן: {settings.public_base_url}/\n"),
+            subject=f"About your meeting request with {settings.owner_name}",
+            text=(f"Hi {req.name},\n\nUnfortunately the time you asked for "
+                  f"({when(req, req.guest_tz)}) doesn't work.\n{extra}\n"
+                  f"You're welcome to pick another time here: {settings.public_base_url}/\n"),
         ))
-        return _result(request, True, "הבקשה נדחתה", f"הודעה נשלחה ל-{req.email}.")
+        return _result(request, True, "Request declined", f"We let {req.email} know.")
 
     # ------------------------------------------------------------------ admin
     def require_admin(creds: HTTPBasicCredentials | None = Depends(security)) -> None:
@@ -315,7 +359,7 @@ def create_app(
         upcoming = [r for r in db.list_requests([APPROVED]) if r.end >= now]
         history = [r for r in db.list_requests() if r.status in {DECLINED, EXPIRED}][:30]
         rows = lambda reqs: [  # noqa: E731
-            {"req": r, "when": fmt_range(r, settings.tz), "token": token_for(r)} for r in reqs
+            {"req": r, "when": when(r), "token": token_for(r)} for r in reqs
         ]
         return page(request, "admin.html", pending=rows(pending), upcoming=rows(upcoming),
                     history=rows(history), calendar_name=calendar.describe())

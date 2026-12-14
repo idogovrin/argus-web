@@ -1,54 +1,70 @@
 {% extends "base.html" %}
 {% block content %}
 <header class="hero">
-  <div class="avatar" aria-hidden="true">{{ owner_name[:1] }}</div>
+  {% include "_avatar.html" %}
   <div>
-    <h1>קביעת פגישה עם {{ owner_name }}</h1>
-    <p class="muted">בוחרים מועד פנוי ושולחים בקשה. הפגישה נקבעת רק אחרי אישור, ואז תגיע אליך הזמנה ליומן.</p>
-    {% if location %}<p class="muted small">📍 {{ location }}</p>{% endif %}
+    <h1>Book a meeting with {{ owner_name }}</h1>
+    {% if owner_headline %}<p class="headline">{{ owner_headline }}</p>{% endif %}
+    <p class="muted">Pick a time that works for you and send a request. Once {{ owner_name }} approves it, you'll get a calendar invitation by email.</p>
   </div>
 </header>
 
-<section class="card" id="picker">
-  <div class="step-title"><span class="step">1</span> משך הפגישה</div>
-  <div class="chips" id="durations" role="radiogroup" aria-label="משך הפגישה">
+<section class="card" id="picker" data-clock24="{{ 'true' if clock_24h else 'false' }}">
+  {% if meeting_types|length > 1 %}
+  <div class="step-title"><span class="step">1</span> How would you like to meet?</div>
+  <div class="types" id="types" role="radiogroup" aria-label="Meeting type">
+    {% for t in meeting_types %}
+    <button type="button" class="type{% if loop.first %} active{% endif %}" data-type="{{ t.key }}"
+            data-label="{{ t.label }}" role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}">
+      <span class="type-icon" aria-hidden="true">{{ '🤝' if t.key == 'in_person' else '🎥' }}</span>
+      <span><strong>{{ 'Face to face' if t.key == 'in_person' else t.label }}</strong>
+      {% if t.detail %}<small>{{ t.detail }}</small>{% endif %}</span>
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% set n = 1 if meeting_types|length > 1 else 0 %}
+
+  <div class="step-title"><span class="step">{{ n + 1 }}</span> Meeting length</div>
+  <div class="chips" id="durations" role="radiogroup" aria-label="Meeting length">
     {% for d in durations %}
     <button type="button" class="chip{% if loop.first %} active{% endif %}" data-duration="{{ d }}"
-            role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}">{{ d }} דק׳</button>
+            role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}">{{ d }} min</button>
     {% endfor %}
   </div>
 
-  <div class="step-title"><span class="step">2</span> יום</div>
-  <div class="days" id="days" aria-live="polite"><p class="muted">טוען מועדים פנויים…</p></div>
+  <div class="step-title"><span class="step">{{ n + 2 }}</span> Day</div>
+  <div class="days" id="days" aria-live="polite"><p class="muted">Loading available times…</p></div>
 
-  <div class="step-title"><span class="step">3</span> שעה</div>
-  <div class="slots" id="slots"><p class="muted">בחרו יום כדי לראות שעות.</p></div>
+  <div class="step-title"><span class="step">{{ n + 3 }}</span> Time</div>
+  <div class="slots" id="slots"><p class="muted">Choose a day to see times.</p></div>
   <p class="muted small" id="tzNote"></p>
 </section>
 
 <section class="card hidden" id="formCard">
-  <div class="step-title"><span class="step">4</span> הפרטים שלך</div>
+  <div class="step-title"><span class="step">{{ n + 4 }}</span> Your details</div>
   <p class="selected" id="selectedText"></p>
   <form method="post" action="/book" id="bookForm">
     <input type="hidden" name="start" id="startInput">
     <input type="hidden" name="duration" id="durationInput">
+    <input type="hidden" name="meeting_type" id="typeInput" value="{{ meeting_types[0].key }}">
     <input type="hidden" name="tz" id="tzInput">
     <div class="hp" aria-hidden="true">
       <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
     </div>
-    <label>שם מלא *
+    <label>Full name *
       <input type="text" name="name" required maxlength="100" autocomplete="name">
     </label>
-    <label>אימייל *
-      <input type="email" name="email" required maxlength="200" autocomplete="email" dir="ltr">
+    <label>Email *
+      <input type="email" name="email" required maxlength="200" autocomplete="email">
     </label>
-    <label>טלפון
-      <input type="tel" name="phone" maxlength="40" autocomplete="tel" dir="ltr">
+    <label>Phone
+      <input type="tel" name="phone" maxlength="40" autocomplete="tel">
     </label>
-    <label>על מה נדבר?
+    <label>What would you like to talk about?
       <textarea name="topic" rows="3" maxlength="2000"></textarea>
     </label>
-    <button type="submit" class="btn primary" id="submitBtn">שליחת בקשה לפגישה</button>
+    <button type="submit" class="btn primary" id="submitBtn">Request meeting</button>
   </form>
 </section>
 {% endblock %}
