@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<section class="card center msg-{{ kind }}">
+  <div class="big-icon">{% if kind == 'success' %}✅{% elif kind == 'error' %}⚠️{% else %}ℹ️{% endif %}</div>
+  <h1>{{ title }}</h1>
+  {% if body %}<p>{{ body }}</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="hero">
+  <div class="avatar" aria-hidden="true">{{ owner_name[:1] }}</div>
+  <div>
+    <h1>קביעת פגישה עם {{ owner_name }}</h1>
+    <p class="muted">בוחרים מועד פנוי ושולחים בקשה. הפגישה נקבעת רק אחרי אישור, ואז תגיע אליך הזמנה ליומן.</p>
+    {% if location %}<p class="muted small">📍 {{ location }}</p>{% endif %}
+  </div>
+</header>
+
+<section class="card" id="picker">
+  <div class="step-title"><span class="step">1</span> משך הפגישה</div>
+  <div class="chips" id="durations" role="radiogroup" aria-label="משך הפגישה">
+    {% for d in durations %}
+    <button type="button" class="chip{% if loop.first %} active{% endif %}" data-duration="{{ d }}"
+            role="radio" aria-checked="{{ 'true' if loop.first else 'false' }}">{{ d }} דק׳</button>
+    {% endfor %}
+  </div>
+
+  <div class="step-title"><span class="step">2</span> יום</div>
+  <div class="days" id="days" aria-live="polite"><p class="muted">טוען מועדים פנויים…</p></div>
+
+  <div class="step-title"><span class="step">3</span> שעה</div>
+  <div class="slots" id="slots"><p class="muted">בחרו יום כדי לראות שעות.</p></div>
+  <p class="muted small" id="tzNote"></p>
+</section>
+
+<section class="card hidden" id="formCard">
+  <div class="step-title"><span class="step">4</span> הפרטים שלך</div>
+  <p class="selected" id="selectedText"></p>
+  <form method="post" action="/book" id="bookForm">
+    <input type="hidden" name="start" id="startInput">
+    <input type="hidden" name="duration" id="durationInput">
+    <input type="hidden" name="tz" id="tzInput">
+    <div class="hp" aria-hidden="true">
+      <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+    </div>
+    <label>שם מלא *
+      <input type="text" name="name" required maxlength="100" autocomplete="name">
+    </label>
+    <label>אימייל *
+      <input type="email" name="email" required maxlength="200" autocomplete="email" dir="ltr">
+    </label>
+    <label>טלפון
+      <input type="tel" name="phone" maxlength="40" autocomplete="tel" dir="ltr">
+    </label>
+    <label>על מה נדבר?
+      <textarea name="topic" rows="3" maxlength="2000"></textarea>
+    </label>
+    <button type="submit" class="btn primary" id="submitBtn">שליחת בקשה לפגישה</button>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', path='book.js') }}"></script>
+{% endblock %}

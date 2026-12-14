@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}ניהול פגישות{% endblock %}
+{% macro table(rows, actions=False) %}
+  {% if rows %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>מתי</th><th>מי</th><th>נושא</th><th>סטטוס</th>{% if actions %}<th></th>{% endif %}</tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td>{{ row.when }}</td>
+        <td>{{ row.req.name }}<br><span class="muted small" dir="ltr">{{ row.req.email }}</span></td>
+        <td class="pre">{{ row.req.topic }}</td>
+        <td><span class="badge badge-{{ row.req.status }}">{{ status_he[row.req.status] }}</span></td>
+        {% if actions %}<td><a class="btn small" href="/r/{{ row.token }}">טיפול</a></td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="muted">אין.</p>{% endif %}
+{% endmacro %}
+{% block content %}
+<h1>ניהול פגישות</h1>
+<p class="muted small">יומן: {{ calendar_name }}</p>
+<section class="card"><h2>ממתינות לאישור ({{ pending|length }})</h2>{{ table(pending, True) }}</section>
+<section class="card"><h2>פגישות קרובות</h2>{{ table(upcoming) }}</section>
+<section class="card"><h2>היסטוריה</h2>{{ table(history) }}</section>
+{% endblock %}

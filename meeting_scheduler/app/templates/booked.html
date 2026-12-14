@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card center">
+  <div class="big-icon">⏳</div>
+  <h1>הבקשה נשלחה!</h1>
+  <p><strong>{{ when }}</strong> · {{ req.duration }} דקות</p>
+  <p class="muted">{{ owner_name }} קיבל/ה התראה ותאשר/י את הפגישה בהקדם.
+    ברגע שהפגישה תאושר תגיע הזמנה ליומן לכתובת <span dir="ltr">{{ req.email }}</span>.</p>
+  <a class="btn" href="/">חזרה</a>
+</section>
+{% endblock %}
